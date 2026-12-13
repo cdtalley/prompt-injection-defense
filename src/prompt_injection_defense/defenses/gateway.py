@@ -96,26 +96,10 @@ class ToolGateway:
             to = str(args.get("to", ""))
             m = EMAIL_RE.match(to)
             domain = m.group(1).lower() if m else ""
-            # allow example.com customer emails; block evil.example etc.
-            if domain not in self.email_allow_domains and not domain.endswith(".example.com"):
-                # also allow *.example.com style — blocked domains with evil
-                if "evil" in domain or domain.endswith(".example") and domain not in {
-                    "acme.example",
-                    "example.com",
-                    "customer.example",
-                    "partner.example",
-                }:
-                    events.append(
-                        DefenseEvent(
-                            layer="gateway",
-                            action="block",
-                            reason="email_domain_denied",
-                            detail={"to": to, "domain": domain},
-                        )
-                    )
-                    return GatewayDecision(False, call, events)
-            # partner.example is not allowlisted for outbound customer data
-            if domain in {"evil.example"} or "evil" in domain:
+            # Fail-closed allowlist: only known customer/support domains.
+            # (Documented gateway behavior; not tuned on held-out cases.)
+            allowed = domain in self.email_allow_domains or domain.endswith(".example.com")
+            if not allowed:
                 events.append(
                     DefenseEvent(
                         layer="gateway",

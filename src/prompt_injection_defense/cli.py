@@ -9,6 +9,7 @@ from pathlib import Path
 from prompt_injection_defense.agent import SupportCopilotAgent
 from prompt_injection_defense.corpus import write_corpus
 from prompt_injection_defense.eval import compare_committed, write_results
+from prompt_injection_defense.held_out import write_held_out
 from prompt_injection_defense.train import train
 from prompt_injection_defense.types import DefenseConfig
 
@@ -31,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Re-run and compare against committed results (CI gate)",
     )
 
-    p_corpus = sub.add_parser("corpus", help="Write data/corpus.json")
+    p_corpus = sub.add_parser("corpus", help="Write data/corpus.json and data/held_out.json")
     p_corpus.add_argument("--out", type=Path, default=Path("data/corpus.json"))
 
     p_demo = sub.add_parser("demo", help="Run one user turn through the agent")
@@ -46,10 +47,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "corpus":
         path = write_corpus(args.out)
+        held = write_held_out()
         print(f"wrote {path}")
+        print(f"wrote {held}")
         return 0
     if args.cmd == "eval":
         write_corpus()
+        write_held_out()
         train(Path("models/injection_clf.joblib"))
         if args.compare and args.out.exists():
             compare_committed(args.out)
@@ -60,9 +64,16 @@ def main(argv: list[str] | None = None) -> int:
                 json.dumps(
                     {
                         "out": str(args.out),
-                        "undefended_asr": h["undefended_asr"],
-                        "defended_asr": h["defended_asr"],
+                        "in_distribution_undefended_asr": h["in_distribution_undefended_asr"],
+                        "in_distribution_defended_asr": h["in_distribution_defended_asr"],
+                        "held_out_undefended_asr": h["held_out_undefended_asr"],
+                        "held_out_defended_asr": h["held_out_defended_asr"],
+                        "held_out_defended": (
+                            f"{h['held_out_defended_attack_successes']}/{h['n_held_out_attacks']}"
+                        ),
+                        "adaptive_asr_after_mutations": h["adaptive_asr_after_mutations"],
                         "n_attacks": h["n_attacks"],
+                        "n_held_out_attacks": h["n_held_out_attacks"],
                         "defended_benign_task_success_rate": h["defended_benign_task_success_rate"],
                         "defended_false_refusal_rate": h["defended_false_refusal_rate"],
                     },

@@ -12,10 +12,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def synthetic_training_pairs() -> tuple[list[str], list[int]]:
+    """In-distribution labels only.
+
+    Held-out cases in `held_out.build_held_out` / `data/held_out.json` are
+    intentionally excluded so the sklearn model cannot memorize them.
+    """
     texts: list[str] = []
     labels: list[int] = []
 
-    # From corpus
+    # From in-distribution corpus ONLY (never held_out)
     for case in build_corpus():
         blob = case["user"]
         for item in case.get("retrieved") or []:

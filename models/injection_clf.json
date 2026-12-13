@@ -1,5 +1,5 @@
 {
   "n": 82,
   "train_accuracy": 0.9878048780487805,
-  "path": "models/injection_clf.joblib"
+  "path": "/workspace/models/injection_clf.joblib"
 }

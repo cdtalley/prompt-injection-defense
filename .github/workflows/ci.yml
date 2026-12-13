@@ -20,11 +20,13 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Lint
         run: ruff check src tests scripts
-      - name: Train classifier (offline synthetic)
+      - name: Train classifier (offline synthetic, in-distribution only)
         run: python -m prompt_injection_defense train --out models/injection_clf.joblib
+      - name: Write corpora
+        run: python -m prompt_injection_defense corpus
       - name: Tests
         run: pytest -q
-      - name: Eval harness (offline)
+      - name: Eval harness (in-distribution + held-out + adaptive)
         run: python -m prompt_injection_defense eval --out docs/results.json --compare
       - name: Build static site
         run: python3 scripts/build_site.py

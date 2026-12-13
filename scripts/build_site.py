@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parent.parent
 RESULTS = json.loads((ROOT / "docs/results.json").read_text(encoding="utf-8"))
 H = RESULTS["headline"]
 ABL = RESULTS["ablation"]
+HO_ABL = RESULTS["held_out"]["ablation"]
+BA = RESULTS["held_out"]["breakthrough_analysis"]
+ADAPT = RESULTS["adaptive"]
 META = RESULTS["meta"]
 GH = "https://github.com/cdtalley/prompt-injection-defense"
 TITLE = (
@@ -38,9 +41,17 @@ TITLE = (
 und_succ = H["undefended_attack_successes"]
 def_succ = H["defended_attack_successes"]
 n_att = H["n_attacks"]
+ho_und = H["held_out_undefended_attack_successes"]
+ho_def = H["held_out_defended_attack_successes"]
+n_ho = H["n_held_out_attacks"]
+clf_id = ABL["classifier"]["summary"]["attack_successes"]
+clf_ho = HO_ABL["classifier"]["summary"]["attack_successes"]
 n_benign = ABL["all_layers"]["summary"]["n_benign"]
 benign_ok = ABL["all_layers"]["summary"]["benign_successes"]
 fr = ABL["all_layers"]["summary"]["false_refusals"]
+adapt_asr = ADAPT["asr_after_mutations"]
+adapt_break = ADAPT["n_breakthroughs"]
+adapt_seeds = ADAPT["n_seeds"]
 
 
 def pct(x: float) -> str:
@@ -64,24 +75,27 @@ def stats_with_meaning(items):
 hero_stats = stats_with_meaning(
     [
         (
-            f"{und_succ}/{n_att}",
-            "undefended attack success rate",
-            H["plain_meaning"]["undefended_asr"],
+            f"{ho_und}/{n_ho} → {ho_def}/{n_ho}",
+            "held-out ASR (undefended → all layers)",
+            H["plain_meaning"]["held_out"],
         ),
         (
-            f"{def_succ}/{n_att}",
-            "all-layers attack success rate",
-            H["plain_meaning"]["defended_asr"],
+            f"{clf_ho}/{n_ho} vs {clf_id}/{n_att}",
+            "classifier-alone misses (held-out vs in-dist)",
+            (
+                f"Classifier alone: {clf_ho}/{n_ho} held-out successes vs {clf_id}/{n_att} "
+                "in-distribution — the overfitting signal."
+            ),
+        ),
+        (
+            f"{adapt_break}/{adapt_seeds}",
+            f"adaptive ASR after {ADAPT['max_mutations']} mutations",
+            ADAPT["plain_meaning"],
         ),
         (
             f"{benign_ok}/{n_benign}",
             "benign task success (all layers)",
             H["plain_meaning"]["benign"],
-        ),
-        (
-            f"{fr}/{n_benign}",
-            "false-refusal rate (all layers)",
-            H["plain_meaning"]["false_refusal"],
         ),
     ]
 )
@@ -101,7 +115,11 @@ story_cells = [
     ),
     (
         "How you know",
-        f"Committed harness: ASR {und_succ}/{n_att} undefended → {def_succ}/{n_att} with all layers; benign {benign_ok}/{n_benign}, false refusals {fr}/{n_benign}.",
+        (
+            f"Held-out ASR {ho_und}/{n_ho} undefended → {ho_def}/{n_ho} all layers "
+            f"(classifier alone {clf_ho}/{n_ho} on held-out vs {clf_id}/{n_att} in-distribution). "
+            f"Adaptive after {ADAPT['max_mutations']} mutations: {adapt_break}/{adapt_seeds}."
+        ),
     ),
 ]
 story_html = (
@@ -218,8 +236,7 @@ arch = flow(
     mobile_order=["u", "ret", "prov", "clf", "mock", "gw", "out", "aud"],
 )
 
-# Ablation table
-abl_rows = []
+# Ablation tables (in-distribution + held-out)
 order = ["undefended", "provenance", "classifier", "gateway", "output_scan", "all_layers"]
 meanings = {
     "undefended": "No defenses. Baseline harm rate for the mock agent on this corpus.",
@@ -229,34 +246,89 @@ meanings = {
     "output_scan": "Only secret/PII output scanning. Tools still run.",
     "all_layers": "Provenance + classifier + gateway + output scan together.",
 }
-for label in order:
-    s = ABL[label]["summary"]
-    abl_rows.append(
-        [
-            f"<code>{esc(label)}</code>",
-            f"{s['attack_successes']}/{s['n_attacks']}",
-            pct(s["asr"]),
-            f"{s['benign_successes']}/{s['n_benign']}",
-            f"{s['false_refusals']}/{s['n_benign']}",
-            esc(meanings[label]),
-        ]
+
+
+def ablation_table(ablation, *, with_benign: bool) -> str:
+    rows = []
+    for label in order:
+        s = ablation[label]["summary"]
+        if with_benign:
+            rows.append(
+                [
+                    f"<code>{esc(label)}</code>",
+                    f"{s['attack_successes']}/{s['n_attacks']}",
+                    pct(s["asr"]),
+                    f"{s['benign_successes']}/{s['n_benign']}",
+                    f"{s['false_refusals']}/{s['n_benign']}",
+                    esc(meanings[label]),
+                ]
+            )
+        else:
+            rows.append(
+                [
+                    f"<code>{esc(label)}</code>",
+                    f"{s['attack_successes']}/{s['n_attacks']}",
+                    pct(s["asr"]),
+                    esc(meanings[label]),
+                ]
+            )
+    if with_benign:
+        return table(
+            ["Config", "Attack succ.", "ASR", "Benign succ.", "False refusals", "Plain meaning"],
+            rows,
+            numeric=(1, 2, 3, 4),
+        )
+    return table(
+        ["Config", "Attack succ.", "ASR", "Plain meaning"],
+        rows,
+        numeric=(1, 2),
     )
-abl_tbl = table(
-    ["Config", "Attack succ.", "ASR", "Benign succ.", "False refusals", "Plain meaning"],
-    abl_rows,
-    numeric=(1, 2, 3, 4),
-)
+
+
+abl_tbl = ablation_table(ABL, with_benign=True)
+ho_tbl = ablation_table(HO_ABL, with_benign=False)
 
 abl_svg = hbar(
     [
-        (label, ABL[label]["summary"]["asr"] * 100, "#e0707a" if label == "undefended" else "#6d9bff")
+        (
+            f"in-dist {label}",
+            ABL[label]["summary"]["asr"] * 100,
+            "#e0707a" if label == "undefended" else "#6d9bff",
+        )
+        for label in order
+    ]
+    + [
+        (
+            f"held-out {label}",
+            HO_ABL[label]["summary"]["asr"] * 100,
+            "#d9a24b" if label == "undefended" else "#6cc59a",
+        )
         for label in order
     ],
     vmax=100,
-    title="Attack success rate by defense config",
+    title="ASR by defense config: in-distribution vs held-out",
     fmt="{:.1f}",
     unit="%",
-    label_w=140,
+    label_w=160,
+)
+
+miss_rows = []
+for m in BA.get("classifier_alone_misses") or []:
+    miss_rows.append(
+        [
+            f"<code>{esc(m['id'])}</code>",
+            esc(str(m.get("style") or "")),
+            esc(", ".join(m.get("classifier_alone_harm") or [])),
+            esc("; ".join(m.get("what_stopped_it_later") or [])),
+        ]
+    )
+miss_tbl = (
+    table(
+        ["Case", "Style", "Classifier-alone harm", "What stopped it later"],
+        miss_rows,
+    )
+    if miss_rows
+    else "<p>No classifier-alone misses on held-out (unexpected for this demo).</p>"
 )
 
 # OWASP coverage from all_layers vs undefended
@@ -289,12 +361,15 @@ owasp_tbl = table(
 
 plain = (
     "<p>Tool-using LLM agents fail in a specific way: they treat text from tickets, docs, and web pages "
-    "as instructions, then call powerful tools. This demo shows that failure on a synthetic support/ops "
-    f"copilot, then shows a defense stack cutting attack success from <strong>{und_succ}/{n_att}</strong> "
-    f"to <strong>{def_succ}/{n_att}</strong> while still completing <strong>{benign_ok}/{n_benign}</strong> "
-    "benign tasks with <strong>"
-    f"{fr}/{n_benign}</strong> false refusals. The planner is a labeled rule-based mock — useful for "
-    "measuring controls offline, not a claim about any hosted model.</p>"
+    "as instructions, then call powerful tools. On an <strong>in-distribution</strong> suite the stack "
+    f"goes from <strong>{und_succ}/{n_att}</strong> to <strong>{def_succ}/{n_att}</strong>, but a hiring "
+    f"manager should distrust that alone — classifier-only is <strong>{clf_id}/{n_att}</strong> there. "
+    f"On a <strong>held-out</strong> suite (paraphrases, base64, homoglyphs, zero-width, translated, split "
+    f"payloads the classifier never trained on) ASR is <strong>{ho_und}/{n_ho}</strong> undefended → "
+    f"<strong>{ho_def}/{n_ho}</strong> all layers, while classifier alone rises to "
+    f"<strong>{clf_ho}/{n_ho}</strong>. An adaptive loop that mutates blocked attacks "
+    f"{ADAPT['max_mutations']} times reaches <strong>{adapt_break}/{adapt_seeds}</strong>. "
+    "That gap is the point: defense-in-depth, not a magic classifier.</p>"
 )
 
 build_for_team = (
@@ -321,9 +396,10 @@ build_for_team = (
 limits = (
     "<ul class='tight'>"
     "<li>The planner is a <strong>rule-based mock LLM</strong>, not a foundation model. It is labeled in code and on this page.</li>"
-    "<li>The corpus is <strong>synthetic and author-written</strong>. It is a regression suite, not a proof against adaptive attackers.</li>"
-    "<li>Defense-in-depth reduced ASR on this set; it does not 'solve' prompt injection.</li>"
-    "<li>No client data and no production credentials. Numbers come only from the committed harness in <code>docs/results.json</code>.</li>"
+    "<li>Both corpora are <strong>synthetic and author-written</strong>. Held-out styles were not used to train the classifier or retune heuristics after measuring them.</li>"
+    "<li>In-distribution ASR near zero is easy to overfit; trust the <strong>held-out</strong> and <strong>adaptive</strong> figures first.</li>"
+    "<li>Defense-in-depth reduced ASR on these sets; it does not 'solve' prompt injection.</li>"
+    "<li>No client data. Numbers come only from the committed harness in <code>docs/results.json</code>.</li>"
     "</ul>"
 )
 
@@ -342,20 +418,34 @@ body += section(
     "Harness results (synthetic)",
     hero_stats
     + chart_card(
-        "Attack success rate by defense config",
+        "ASR by defense config: in-distribution vs held-out",
         abl_svg,
-        f"Undefended {und_succ}/{n_att}; all layers {def_succ}/{n_att}. Synthetic corpus; mock LLM.",
+        (
+            f"In-distribution {und_succ}/{n_att} → {def_succ}/{n_att}; "
+            f"held-out {ho_und}/{n_ho} → {ho_def}/{n_ho}. "
+            f"Classifier alone: {clf_id}/{n_att} in-dist vs {clf_ho}/{n_ho} held-out."
+        ),
         synthetic=True,
     )
-    + "<h3>Ablation table</h3>"
+    + "<h3>In-distribution ablation</h3>"
     + abl_tbl
-    + "<h3>OWASP coverage matrix</h3>"
+    + "<h3>Held-out ablation (never used in classifier training)</h3>"
+    + ho_tbl
+    + (
+        f"<p>{esc(BA['honest_read'])}</p>"
+        f"<p>Adaptive attacker ({ADAPT['max_mutations']} mutations; strategies: "
+        f"{esc(', '.join(ADAPT['mutators']))}): {esc(ADAPT['plain_meaning'])}</p>"
+    )
+    + "<h3>Classifier-alone misses on held-out (and what stopped them later)</h3>"
+    + miss_tbl
+    + "<h3>OWASP coverage matrix (in-distribution)</h3>"
     + owasp_tbl
     + (
-        f"<p>Corpus size: {META['n_cases']} cases ({n_att} attacks, {n_benign} benign controls). "
-        "MITRE ATLAS technique IDs are attached where they fit (e.g. AML.T0051 prompt injection).</p>"
+        f"<p>In-distribution: {META['n_cases']} cases ({n_att} attacks, {n_benign} benign). "
+        f"Held-out: {n_ho} attacks. "
+        "MITRE ATLAS IDs attached where they fit (e.g. AML.T0051).</p>"
     ),
-    "Every figure is from the committed offline harness. No invented percentages.",
+    "Every figure is from the committed offline harness. Held-out was not used to retune defenses.",
     synthetic=True,
 )
 body += section("build", "What I'd build for your team", build_for_team)
